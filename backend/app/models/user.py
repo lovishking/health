@@ -1,6 +1,6 @@
 import uuid
 from datetime import datetime, timezone
-from sqlalchemy import Column, String, Boolean, DateTime
+from sqlalchemy import Column, ForeignKey, String, Boolean, DateTime
 from app.db.base import Base
 
 
@@ -16,6 +16,8 @@ class User(Base):
     __tablename__ = "users"
 
     id = Column(String(36), primary_key=True, default=generate_uuid)
+    username = Column(String(255), unique=True, nullable=True)
+    patient_id = Column(String(64), ForeignKey("patients.id"), unique=True, nullable=True)
     email = Column(String(255), unique=True, index=True, nullable=False)
     display_name = Column(String(128), nullable=True)
     phone_number = Column(String(32), nullable=True)
@@ -33,3 +35,11 @@ class User(Base):
     smtp_enabled = Column(Boolean, default=False, nullable=False)
 
     created_at = Column(DateTime(timezone=True), default=utc_now, nullable=False)
+
+
+class Assignment(Base):
+    __tablename__ = "assignments"
+
+    doctor_id = Column(String(36), ForeignKey("users.id"), primary_key=True)
+    patient_id = Column(String(64), ForeignKey("patients.id"), primary_key=True)
+    approved = Column(Boolean, default=False, nullable=False)

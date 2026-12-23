@@ -1,6 +1,5 @@
-import {rememberPatients,visible,currentDoctor} from '../profiles';
 import axios from 'axios';
-import { Patient, VitalReading, RiskPrediction, Alert, ClinicianUser } from '../types';
+import { Patient, VitalReading, RiskPrediction, Alert } from '../types';
 
 const API_BASE = 'http://localhost:8000/api/v1';
 
@@ -13,47 +12,68 @@ export const apiClient = axios.create({
 });
 
 apiClient.interceptors.request.use((config) => {
-  const token = localStorage.getItem('auth_token');
+  const token = sessionStorage.getItem('auth_token');
   if (token) {
     config.headers.Authorization = `Bearer ${token}`;
   }
   return config;
 });
 
-export interface SmtpSettingsPayload {
-  smtp_host: string;
-  smtp_port: number;
-  smtp_username?: string;
-  smtp_password: string;
-  smtp_from_email: string;
-  smtp_from_name?: string;
-  smtp_use_tls: boolean;
-  smtp_enabled: boolean;
+export interface Account {
+  id: string;
+  username: string;
+  role: 'admin' | 'patient' | 'doctor' | 'pending_doctor';
 }
 
+export interface DirectoryAccount extends Account {
+  is_active?: boolean;
+}
+
+export interface Assignment {
+  id: string;
+  username: string;
+  approved: boolean;
+}
+
+export interface Allocation {
+  patient_id: string;
+  doctor_id: string;
+  doctor_username: string;
+  approved: boolean;
+}
+
+export function signOut() {
+  sessionStorage.removeItem('auth_token');
+  window.location.replace('/');
+}
+
+apiClient.interceptors.response.use(r => r, error => {
+  if (error.response?.status === 401 && sessionStorage.getItem('auth_token')) signOut();
+  return Promise.reject(error);
+});
+
 export const api = {
-  // Users / Clinicians
-  getUsers: async (): Promise<ClinicianUser[]> => {
-    const res = await apiClient.get<ClinicianUser[]>('/users');
-    return res.data;
+  getMe: async () => (await apiClient.get<Account>('/users/me')).data,
+  getUsers: async (): Promise<DirectoryAccount[]> => {
+    const accounts: DirectoryAccount[] = [];
+    for (;;) {
+      const result = await apiClient.get<DirectoryAccount[]>('/users', {
+        params: {skip: accounts.length, limit: 100},
+      });
+      accounts.push(...result.data);
+      if (result.data.length < 100) return accounts;
+    }
   },
-  createUser: async (user: { email: string; display_name?: string; phone_number?: string; role?: string; password: string }): Promise<ClinicianUser> => {
-    const res = await apiClient.post<ClinicianUser>('/users', user);
-    return res.data;
-  },
-  loginUser: async (credentials: { email: string; password: string }): Promise<string> => {
-    const res = await apiClient.post<{ access_token: string; token_type: string }>('/users/login', credentials);
-    localStorage.setItem('auth_token', res.data.access_token);
-    return res.data.access_token;
-  },
-  getMe: async (): Promise<ClinicianUser> => {
-    const res = await apiClient.get<ClinicianUser>('/users/me');
-    return res.data;
-  },
-  updateMySmtpSettings: async (settings: SmtpSettingsPayload): Promise<ClinicianUser> => {
-    const res = await apiClient.put<ClinicianUser>('/users/me/smtp', settings);
-    return res.data;
-  },
+  approve: (id: string) => apiClient.post('/users/' + id + '/approve'),
+  assignments: async () => (await apiClient.get<Assignment[]>('/assignments')).data,
+  invite: (username: string) => apiClient.post('/assignments', { username }),
+  accept: (id: string) => apiClient.post('/assignments/' + id + '/accept'),
+  remove: (id: string) => apiClient.delete('/assignments/' + id),
+  getAllocations: async () => (await apiClient.get<Allocation[]>('/assignments/admin')).data,
+  allocate: (patientId: string, doctorId: string) =>
+    apiClient.put(`/assignments/admin/${encodeURIComponent(patientId)}/${encodeURIComponent(doctorId)}`),
+  removeAllocation: (patientId: string, doctorId: string) =>
+    apiClient.delete(`/assignments/admin/${encodeURIComponent(patientId)}/${encodeURIComponent(doctorId)}`),
 
   // Patients
   getPatients: async (): Promise<Patient[]> => {
@@ -61,7 +81,7 @@ export const api = {
     for (;;) {
       const res = await apiClient.get<Patient[]>('/patients',{params:{skip:rows.length,limit:100}});
       rows.push(...res.data);
-      if(res.data.length<100) return rememberPatients(rows);
+      if(res.data.length<100) return rows;
     }
   },
   getPatient: async (patientId: string): Promise<Patient> => {
@@ -75,7 +95,7 @@ export const api = {
 
   // Readings
   getReadings: async (patientId: string, limit = 50): Promise<VitalReading[]> => {
-    const res = await apiClient.get<VitalReading[]>(`/patients/${patientId}/readings?limit=${limit}`);
+    const res = await apiClient.get<VitalReading[]>(`/patients/${encodeURIComponent(patientId)}/readings`, {params: {limit}});
     return res.data;
   },
   postReading: async (patientId: string, reading: Partial<VitalReading>): Promise<VitalReading> => {
@@ -85,7 +105,7 @@ export const api = {
 
   // Risk Predictions
   getLatestRisk: async (patientId: string): Promise<RiskPrediction> => {
-    const res = await apiClient.get<RiskPrediction>(`/patients/${patientId}/risk`);
+    const res = await apiClient.get<RiskPrediction>(`/patients/${encodeURIComponent(patientId)}/risk`);
     return res.data;
   },
   getPredictions: async (patientId: string, limit = 20): Promise<RiskPrediction[]> => {
@@ -110,26 +130,20 @@ export const api = {
     const params = new URLSearchParams({ limit: String(limit) });
     if (statusFilter) params.append('status_filter', statusFilter);
     const res = await apiClient.get<Alert[]>(`/alerts?${params.toString()}`);
-    return res.data.filter(a=>visible(a.patient_id));
-  },
-  getAlerts: async (patientId: string): Promise<Alert[]> => {
-    const res = await apiClient.get<Alert[]>(`/patients/${patientId}/alerts`);
     return res.data;
   },
-  acknowledgeAlert: async (alertId: string, clinician = 'Dr. Clinician'): Promise<Alert> => {
-    const res = await apiClient.post<Alert>(`/alerts/${alertId}/acknowledge`, {
-      acknowledged_by: currentDoctor().name,
-    });
+  getAlerts: async (patientId: string, limit = 50): Promise<Alert[]> => {
+    const res = await apiClient.get<Alert[]>(`/patients/${encodeURIComponent(patientId)}/alerts`, {params: {limit}});
+    return res.data;
+  },
+  acknowledgeAlert: async (alertId: string): Promise<Alert> => {
+    const res = await apiClient.post<Alert>(`/alerts/${alertId}/acknowledge`, {});
     return res.data;
   },
 
   // Replay & Real-time Dataset Streaming
   getReplayStatus: async (): Promise<ReplayStatus> => {
     const res = await apiClient.get<ReplayStatus>('/replay/status');
-    if (!visible(res.data.patient_id)) return {
-      is_running:false, is_paused:false, patient_id:'', source:'', speed:1,
-      sent_count:0, current_step:0, total_records:0, last_reading:null,
-    };
     return res.data;
   },
   getReplayDatasets: async (): Promise<any> => {
@@ -137,7 +151,6 @@ export const api = {
     return res.data;
   },
   startReplay: async (patientId: string, speed = 1.0, source = 'physionet_2012', loop = true): Promise<ReplayStatus> => {
-    if (!visible(patientId)) throw new Error('Patient is outside the selected profile');
     const res = await apiClient.post<ReplayStatus>('/replay/start', {
       patient_id: patientId,
       speed,
@@ -164,8 +177,8 @@ export const api = {
     const res = await apiClient.get('/alerts/smtp-status');
     return res.data;
   },
-  sendTestSmtpAlert: async (recipients?: string[]): Promise<any> => {
-    const res = await apiClient.post('/alerts/test-smtp', { recipients });
+  sendTestSmtpAlert: async (recipient: string): Promise<any> => {
+    const res = await apiClient.post('/alerts/test-smtp', { recipients: [recipient] }, { timeout: 60000 });
     return res.data;
   },
 };

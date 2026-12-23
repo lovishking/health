@@ -1,45 +1,39 @@
-from fastapi import APIRouter, WebSocket, WebSocketDisconnect
+import asyncio
+import time
+from fastapi import APIRouter, WebSocket, WebSocketDisconnect, HTTPException
+
+from app.core.access import scoped_patient
+from app.core.security import decode_access_token
+from app.db.session import SessionLocal
+from app.models.user import User
 from app.realtime.connection_manager import ws_manager
 
 router = APIRouter()
 
 
-@router.websocket("/ws/patients/{patient_id}")
-async def websocket_patient_endpoint(websocket: WebSocket, patient_id: str):
-    """Real-time WebSocket endpoint streaming updates for a specific patient."""
-    await ws_manager.connect(websocket, patient_id)
-    try:
-        # Send initial connection confirmation
-        await websocket.send_json({
-            "type": "connection_established",
-            "patient_id": patient_id,
-            "message": f"Subscribed to live physiological stream for patient {patient_id}"
-        })
-        while True:
-            # Keep connection open and accept ping/pong or client messages
-            data = await websocket.receive_text()
-            if data == "ping":
-                await websocket.send_text("pong")
-    except WebSocketDisconnect:
-        ws_manager.disconnect(websocket, patient_id)
-    except Exception:
-        ws_manager.disconnect(websocket, patient_id)
-
-
 @router.websocket("/ws/live")
-async def websocket_global_endpoint(websocket: WebSocket):
-    """Global WebSocket endpoint streaming live updates across all monitored patients."""
-    await ws_manager.connect_global(websocket)
+@router.websocket("/ws/patients/{patient_id}")
+async def stream(websocket: WebSocket):
+    await websocket.accept()
     try:
-        await websocket.send_json({
-            "type": "global_connection_established",
-            "message": "Connected to global real-time patient broadcast"
-        })
+        # Authenticate in the first frame so tokens stay out of URLs and access logs.
+        payload = decode_access_token(await asyncio.wait_for(websocket.receive_text(), 5))
+        channel = websocket.path_params.get("patient_id")
+        with SessionLocal() as db:
+            user = db.get(User, payload["sub"])
+            if not user or not user.is_active or user.role not in ("patient", "doctor", "admin"):
+                raise HTTPException(401)
+            if channel:
+                channel = scoped_patient(channel, db, user).display_id
+            ws_manager.connections[websocket] = (user.id, payload["exp"], channel)
+        await websocket.send_json({"type": "connection_established", "patient_id": channel})
         while True:
-            data = await websocket.receive_text()
-            if data == "ping":
+            msg = await asyncio.wait_for(websocket.receive_text(), payload["exp"] - time.time())
+            if msg == "ping":
                 await websocket.send_text("pong")
     except WebSocketDisconnect:
-        ws_manager.disconnect_global(websocket)
-    except Exception:
-        ws_manager.disconnect_global(websocket)
+        pass
+    except (HTTPException, asyncio.TimeoutError, KeyError):
+        await websocket.close(code=1008)
+    finally:
+        ws_manager.connections.pop(websocket, None)

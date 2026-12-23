@@ -42,7 +42,7 @@ def seed_database():
             user = User(
                 email=u["email"],
                 password_hash=hash_password(u["password"]),
-                role=u["role"],
+                role="pending_doctor", username=u["email"],
                 is_active=True
             )
             db.add(user)

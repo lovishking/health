@@ -1,22 +1,28 @@
-from datetime import datetime
-from typing import Optional
-from pydantic import BaseModel, Field, ConfigDict
+from typing import Literal
+from pydantic import BaseModel, Field, ConfigDict, field_validator
 
 
-class UserBase(BaseModel):
-    email: str = Field(..., description="Clinician email address")
-    display_name: Optional[str] = Field(None, description="Full name or clinician title (e.g. Dr. Lovish)")
-    phone_number: Optional[str] = Field(None, description="Mobile number for SMS notification dispatch (e.g. +1234567890)")
-    role: str = Field("user", description="Role: user or admin")
+class Username(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    username: str = Field(min_length=1, max_length=255)
+
+    @field_validator("username")
+    @classmethod
+    def normalize(cls, value: str):
+        value = value.strip().lower()
+        if not value:
+            raise ValueError("Enter a username")
+        return value
 
 
-class UserCreate(UserBase):
-    password: str = Field(..., min_length=8, description="Account password")
-
-
-class UserLogin(BaseModel):
-    email: str
+class UserLogin(Username):
+    role: Literal["patient", "doctor"]
     password: str
+
+
+class UserCreate(UserLogin):
+    username: str = Field(pattern=r"^[a-zA-Z0-9_.-]{1,64}$")
+    password: str = Field(min_length=8, max_length=256)
 
 
 class TokenResponse(BaseModel):
@@ -24,27 +30,12 @@ class TokenResponse(BaseModel):
     token_type: str = "bearer"
 
 
-class SmtpSettingsUpdate(BaseModel):
-    smtp_host: str = Field(..., description="SMTP server hostname")
-    smtp_port: int = Field(587, ge=1, le=65535)
-    smtp_username: Optional[str] = None
-    smtp_password: str = Field(..., min_length=1)
-    smtp_from_email: str
-    smtp_from_name: Optional[str] = "RT-HDSS Clinical Alerts"
-    smtp_use_tls: bool = True
-    smtp_enabled: bool = True
-
-
-class UserResponse(UserBase):
+class UserResponse(BaseModel):
     id: str
-    is_active: bool
-    smtp_enabled: bool = False
-    smtp_host: Optional[str] = None
-    smtp_port: Optional[str] = None
-    smtp_username: Optional[str] = None
-    smtp_from_email: Optional[str] = None
-    smtp_from_name: Optional[str] = None
-    smtp_use_tls: bool = True
-    created_at: datetime
-
+    username: str
+    role: str
     model_config = ConfigDict(from_attributes=True)
+
+
+class DirectoryUser(UserResponse):
+    is_active: bool

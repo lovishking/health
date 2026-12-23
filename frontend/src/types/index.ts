@@ -1,20 +1,3 @@
-export interface ClinicianUser {
-  id: string;
-  email: string;
-  display_name?: string;
-  phone_number?: string;
-  role: string;
-  is_active: boolean;
-  smtp_enabled: boolean;
-  smtp_host?: string;
-  smtp_port?: string;
-  smtp_username?: string;
-  smtp_from_email?: string;
-  smtp_from_name?: string;
-  smtp_use_tls: boolean;
-  created_at: string;
-}
-
 export interface Patient {
   id: string;
   display_id: string;

@@ -77,6 +77,11 @@ class ReplayEngine:
         self.current_step = 0
 
         endpoint = f"{self.base_url}/api/v1/patients/{self.patient_id}/readings"
+        headers = {}
+        if os.getenv("RT_HDSS_TOKEN"):
+            headers["Authorization"] = "Bearer " + os.environ["RT_HDSS_TOKEN"]
+        elif self.patient_id == "DEMO-001" and os.getenv("DEMO_STREAM_TOKEN"):
+            headers["X-Demo-Token"] = os.environ["DEMO_STREAM_TOKEN"]
         print(f"[REPLAY] Beginning stream to {endpoint} (Delay: {self.delay_seconds}s | Source: {self.source_type} | Records: {len(records)})", flush=True)
 
         while self.is_running:
@@ -96,7 +101,7 @@ class ReplayEngine:
                 reading_payload["source_event_id"] = f"{item.get('source', 'stream')}-{self.patient_id}-{self.current_step}-{int(time.time() * 1000)}"
 
                 try:
-                    resp = requests.post(endpoint, json=reading_payload, timeout=5.0)
+                    resp = requests.post(endpoint, headers=headers, json=reading_payload, timeout=5.0)
                     if resp.status_code in [200, 201]:
                         self.sent_count += 1
                         print(

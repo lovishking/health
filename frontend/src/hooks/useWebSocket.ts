@@ -1,4 +1,3 @@
-import {visible} from '../profiles';
 import { useEffect, useRef, useState, useCallback } from 'react';
 import { WebSocketEvent } from '../types';
 
@@ -56,8 +55,7 @@ export function useWebSocket(patientId?: string, onEvent?: (event: WebSocketEven
 
     ws.onopen = () => {
       if (!isMountedRef.current) { ws.close(); return; }
-      reconnectDelayRef.current = 1000; // reset backoff on success
-      setIsConnected(true);
+      ws.send(sessionStorage.getItem('auth_token') || '');
       // Start keepalive ping every 20s
       pingIntervalRef.current = window.setInterval(() => {
         if (ws.readyState === WebSocket.OPEN) {
@@ -71,7 +69,11 @@ export function useWebSocket(patientId?: string, onEvent?: (event: WebSocketEven
       if (event.data === 'pong') return;
       try {
         const parsed: WebSocketEvent = JSON.parse(event.data);
-        if(parsed.patient_id && !visible(parsed.patient_id)) return;
+        if (JSON.parse(event.data).type === 'connection_established') {
+          reconnectDelayRef.current = 1000;
+          setIsConnected(true);
+          return;
+        }
         setLastMessage(parsed);
         if (onEventRef.current) {
           onEventRef.current(parsed);
@@ -86,6 +88,7 @@ export function useWebSocket(patientId?: string, onEvent?: (event: WebSocketEven
       if (!isMountedRef.current || intentionalCloseRef.current) return;
       if (isMountedRef.current) setIsConnected(false);
 
+      if (evt.code === 1008) return;
       // Exponential backoff reconnect: 1s, 2s, 4s, max 10s
       const delay = Math.min(reconnectDelayRef.current, 10000);
       reconnectDelayRef.current = Math.min(delay * 2, 10000);

@@ -91,11 +91,20 @@ cd ..
 
 ## 3. Running the Application
 
+### Accounts and email
+
+Set a private `SECRET_KEY` and configure `BOOTSTRAP_ADMIN_EMAIL` and `BOOTSTRAP_ADMIN_PASSWORD` in the local .env before first startup. The first run adds username and patient links to the database. Existing users sign in with their email as the username and their existing password. Existing administrators retain their role. Other legacy clinician accounts require approval. Browser-only demo profile assignments are retired.
+
+- Select **Doctor** to sign in as the configured administrator. Open **Management** to approve doctor registrations. Administrators have access to all records and manage the shared replay engine and automatic delivery setting.
+- Select **Patient** at signup to create a private patient record. Under **My doctors**, accept or decline requests and revoke access.
+- Approved doctors can use **My patients** to request access by username. Removing a connection preserves the account and history.
+- Under **Alerts**, doctors can send one test message to an editable address using the default SMTP sender. Set `SMTP_ENABLED=true` and configure the SMTP connection in .env. Tests leave automatic recipients unchanged. Server acceptance does not guarantee inbox placement.
+
 ### Start the Backend and Frontend
 
-On Windows, double-click `start-app.bat`. It opens the backend, frontend, and a looping synthetic live-data stream in separate windows. Open the dashboard at `http://localhost:5173`, then choose **Monitoring** to see `DEMO-001` update once per second.
+On Windows, double-click `start-app.bat`. It starts the backend and frontend, reuses running services, and opens `http://localhost:5173` when both are ready. It uses the project's `.venv` if present.
 
-To stop streaming, close the **RT-HDSS Live Data** window. To stop the API and dashboard, close their respective windows.
+Close the **RT-HDSS Backend** and **RT-HDSS Frontend** windows to stop the services started by the launcher. To generate synthetic data, sign in as an administrator and use **Replay**.
 
 You can also start services manually:
 
@@ -117,7 +126,9 @@ npm run dev
 
 ## 4. Running the Replay & Simulation Engine
 
-You can stream physiological vitals directly from the web dashboard on the **Replay Engine** page (`http://localhost:5173/simulator`), or execute the CLI engine:
+For manual CLI ingestion, set the RT_HDSS_TOKEN environment variable to a valid administrator bearer token.
+
+Administrators can stream physiological vitals directly from the web dashboard on the **Replay Engine** page (`http://localhost:5173/simulator`), or execute the CLI engine:
 
 ```bash
 # Stream deteriorating sepsis/hypoxemia trajectory to patient DEMO-001

@@ -1,6 +1,6 @@
 import { Link } from 'react-router-dom';
 import { useEffect, useRef, useState } from 'react';
-import { Activity, ArrowRight, FileText, Radio, ShieldCheck, Bell, Layers, Database, Timer, ChevronRight } from 'lucide-react';
+import { Activity, ArrowRight, Radio, ShieldCheck, Bell, Layers, Database, Timer, ChevronRight } from 'lucide-react';
 import './home.css';
 
 const workflow = [
@@ -42,15 +42,15 @@ export function HomePage() {
   const [topic, setTopic] = useState(0);
   const notes = [
     { tab: 'Architecture', title: 'Keep the history behind every alert', body: 'The design links ingestion, validation, patient-specific time windows and the monitoring dashboard. Raw observations and quality flags stay together so the clinician can trace a warning back to the reading that raised it.', detail: 'Ingestion API → validation → patient window → assessment → alert history' },
-    { tab: 'Fusion model', title: 'A snapshot and a sequence', body: 'The poster proposes XGBoost for a single snapshot and an LSTM for the patient’s recent sequence. Their class probabilities would be combined before safety rules could escalate the tier. The proposed models still require training and validation.', detail: 'Proposed weighting before safety-rule escalation.' },
+    { tab: 'Fusion model', title: 'A snapshot and a sequence', body: 'The proposed model uses XGBoost for a single snapshot and an LSTM for the patient’s recent sequence. Their class probabilities would be combined before safety rules could escalate the tier. The models still require training and validation.', detail: 'Proposed weighting before safety-rule escalation.' },
     { tab: 'Evaluation', title: 'Measure alert quality and timing', body: 'The evaluation plan separates patients across training, validation and test sets. It calls for per-class precision and recall, calibration, dashboard latency, duplicate alerts and time to acknowledgement.', detail: 'Research stage: evaluation planned · clinical performance unmeasured' },
   ];
   return <article className="project-home">
     <header className="project-hero">
-      <div className="hero-copy"><div className="project-kicker"><Activity size={18}/> INNOVISTA 3.0 / 2026</div>
+      <div className="hero-copy">
       <h1>Real-Time Healthcare<br/><em>Decision Support</em> System</h1>
       <p>A research prototype for early detection of patient deterioration. Follow a vital reading from the bedside monitor to the alert a clinician reviews.</p>
-      <div className="project-actions"><Link to="/overview">Open dashboard <ArrowRight size={17}/></Link><a href="/project/rt-hdss-poster.pdf" target="_blank" rel="noreferrer"><FileText size={16}/> Project poster</a></div>
+      <div className="project-actions"><Link to="/monitor">Open dashboard <ArrowRight size={17}/></Link></div>
       </div><figure className="trace-console"><figcaption><Activity size={16}/> Bedside signals <small>Illustrative telemetry</small></figcaption><div className="trace-screen" aria-hidden="true"/><div className="signal-key" aria-label="Illustrative telemetry channels"><span>ECG</span><span>Pleth</span><span>Respiration</span></div>
       </figure>
     </header>
@@ -74,7 +74,11 @@ export function HomePage() {
       }} onClick={()=>setTopic(i)}>{note.tab}<ArrowRight size={15}/></button>)}</div></div>
       <div key={topic} className="research-copy" role="tabpanel" id="research-panel" aria-labelledby={`topic-${topic}`} tabIndex={0}><h3>{notes[topic].title}</h3><p>{notes[topic].body}</p><ol className={'diagram diagram-' + topic} aria-label={notes[topic].tab}>{diagrams[topic].map((label,i)=><li key={label} style={{animationDelay: i * 65 + 'ms'}}>{label}{topic===0 && i<4 && <ChevronRight size={13}/>}</li>)}</ol><small>{notes[topic].detail}</small></div>
     </section>
-    <section className="project-section research"><a className="poster-cover" href="/project/rt-hdss-poster.pdf" target="_blank" rel="noreferrer"><img src="/project/exhibition.jpg" loading="lazy" width="552" height="780" alt="Open the full INNOVISTA project exhibition poster"/></a>
-    <div><h2>Project &amp; team</h2><h3>Sir M. Visvesvaraya Institute of Technology</h3><p>Department of Information Science and Engineering</p><dl className="credits"><dt>Research team</dt><dd>Aditya Pratap Singh · Amit Kumar · Harsh Raj · Lovish Jaiswal</dd><dt>Project guide</dt><dd>Ms. Navya Sree R</dd></dl><a className="poster-link" href="/project/rt-hdss-poster.pdf" target="_blank" rel="noreferrer">View exhibition poster <ArrowRight size={15}/></a></div></section>
+    <section className="project-section">
+      <h2>Project &amp; team</h2>
+      <h3>Sir M. Visvesvaraya Institute of Technology</h3>
+      <p>Department of Information Science and Engineering</p>
+      <dl className="credits"><dt>Research team</dt><dd>Aditya Pratap Singh · Amit Kumar · Harsh Raj · Lovish Jaiswal</dd><dt>Project guide</dt><dd>Ms. Navya Sree R</dd></dl>
+    </section>
   </article>;
 }

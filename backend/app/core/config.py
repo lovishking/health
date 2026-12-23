@@ -9,7 +9,7 @@ class Settings(BaseSettings):
     ENVIRONMENT: str = "development"
     DEBUG: bool = True
     API_V1_STR: str = "/api/v1"
-    SECRET_KEY: str = "default-insecure-secret-key-change-in-production-12345"
+    SECRET_KEY: str = os.urandom(32).hex()
     ACCESS_TOKEN_EXPIRE_MINUTES: int = 60 * 24  # 1 day
 
     # Database: SQLite default for local zero-config, PostgreSQL configurable
@@ -46,7 +46,7 @@ class Settings(BaseSettings):
 
     # Demo/bootstrap accounts for local startup
     BOOTSTRAP_ADMIN_EMAIL: str = "admin@rthdss.local"
-    BOOTSTRAP_ADMIN_PASSWORD: str = "Admin@12345"
+    BOOTSTRAP_ADMIN_PASSWORD: str = ""
     BOOTSTRAP_USER_EMAIL: str = "jaiswal.lovish.official@gmail.com"
     BOOTSTRAP_USER_PASSWORD: str = "Lovish@12345"
     BOOTSTRAP_USER_NAME: str = "Lovish"

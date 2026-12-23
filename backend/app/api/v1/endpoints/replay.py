@@ -1,3 +1,5 @@
+from fastapi import Depends
+from app.core.security import require_admin
 """
 Replay API Endpoints for RT-HDSS
 Allows clinicians and frontend dashboards to manage real-time dataset replay streams.
@@ -9,7 +11,7 @@ from pydantic import BaseModel, Field
 
 from app.services.replay_service import replay_service
 
-router = APIRouter()
+router = APIRouter(dependencies=[Depends(require_admin)])
 
 
 class ReplayStartRequest(BaseModel):

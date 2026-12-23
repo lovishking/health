@@ -1,81 +1,73 @@
+import uuid
+from sqlalchemy.exc import IntegrityError
+from app.models.patient import Patient
 from typing import List
 from fastapi import APIRouter, Depends, HTTPException, status
 from sqlalchemy.orm import Session
 from app.db.session import get_db
 from app.models.user import User
-from app.schemas.user import UserCreate, UserLogin, UserResponse, SmtpSettingsUpdate, TokenResponse
+from app.schemas.user import DirectoryUser, UserCreate, UserLogin, UserResponse, TokenResponse
 from app.core.security import create_access_token, get_current_user, hash_password, require_admin, verify_password
 
 router = APIRouter()
 
 
-@router.get("", response_model=List[UserResponse])
+@router.get("", response_model=List[DirectoryUser])
 def get_users(
     skip: int = 0,
     limit: int = 100,
+    active_only: bool = False,
     db: Session = Depends(get_db),
     _: User = Depends(require_admin),
 ):
-    """Admin-only: list all registered users and their notification configuration."""
-    return db.query(User).offset(skip).limit(limit).all()
+    """Admin-only: list all registered users."""
+    users = db.query(User)
+    if active_only:
+        users = users.filter(User.is_active.is_(True))
+    return users.order_by(User.id).offset(skip).limit(limit).all()
 
 
-@router.post("", response_model=UserResponse, status_code=status.HTTP_201_CREATED)
-def create_user(user_in: UserCreate, db: Session = Depends(get_db)):
-    """Register a new user. The first registered user becomes admin."""
-    existing = db.query(User).filter(User.email == user_in.email).first()
-    if existing:
-        raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail="Email already registered")
-
-    user_count = db.query(User).count()
-    role = "admin" if user_count == 0 else user_in.role
-    if role not in ["admin", "user"]:
-        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Role must be 'admin' or 'user'")
-
-    user = User(
-        email=user_in.email,
-        display_name=user_in.display_name or user_in.email.split("@")[0].title(),
-        phone_number=user_in.phone_number,
-        password_hash=hash_password(user_in.password),
-        role=role,
-        is_active=True
-    )
-    db.add(user)
-    db.commit()
-    db.refresh(user)
+@router.post("", response_model=UserResponse, status_code=201)
+def create_user(data: UserCreate, db: Session = Depends(get_db)):
+    # Legacy users.email is required. New accounts never use it for delivery.
+    user = User(username=data.username, email=f"{uuid.uuid4()}@accounts.invalid",
+                password_hash=hash_password(data.password), role="pending_doctor")
+    try:
+        if data.role == "patient":
+            patient = Patient(display_id=f"P-{uuid.uuid4().hex}", display_name=data.username)
+            db.add(patient)
+            db.flush()
+            user.patient_id = patient.id
+            user.role = "patient"
+        db.add(user)
+        db.commit()
+    except IntegrityError:
+        db.rollback()
+        raise HTTPException(409, "Username already taken")
     return user
 
 
 @router.post("/login", response_model=TokenResponse)
-def login_user(login_in: UserLogin, db: Session = Depends(get_db)):
-    """Authenticate a user and return a bearer token."""
-    user = db.query(User).filter(User.email == login_in.email, User.is_active.is_(True)).first()
-    if not user or not verify_password(login_in.password, user.password_hash):
-        raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Invalid email or password")
+def login_user(data: UserLogin, db: Session = Depends(get_db)):
+    user = db.query(User).filter_by(username=data.username, is_active=True).first()
+    roles = ("admin", "doctor", "pending_doctor") if data.role == "doctor" else ("patient",)
+    if not user or not verify_password(data.password, user.password_hash) or user.role not in roles:
+        raise HTTPException(401, "Check your role, username and password")
+    if user.role == "pending_doctor":
+        raise HTTPException(403, "Waiting for administrator approval")
     return TokenResponse(access_token=create_access_token(user))
 
 
 @router.get("/me", response_model=UserResponse)
-def get_me(current_user: User = Depends(get_current_user)):
-    """Return the authenticated user's profile and notification configuration."""
-    return current_user
+def get_me(user: User = Depends(get_current_user)):
+    return user
 
 
-@router.put("/me/smtp", response_model=UserResponse)
-def update_my_smtp_settings(
-    smtp_in: SmtpSettingsUpdate,
-    db: Session = Depends(get_db),
-    current_user: User = Depends(get_current_user),
-):
-    """Save SMTP settings used to email this user on critical alerts."""
-    current_user.smtp_host = smtp_in.smtp_host
-    current_user.smtp_port = str(smtp_in.smtp_port)
-    current_user.smtp_username = smtp_in.smtp_username
-    current_user.smtp_password = smtp_in.smtp_password
-    current_user.smtp_from_email = smtp_in.smtp_from_email
-    current_user.smtp_from_name = smtp_in.smtp_from_name
-    current_user.smtp_use_tls = smtp_in.smtp_use_tls
-    current_user.smtp_enabled = smtp_in.smtp_enabled
+@router.post("/{user_id}/approve", response_model=UserResponse)
+def approve(user_id: str, db: Session = Depends(get_db), admin: User = Depends(require_admin)):
+    user = db.get(User, user_id)
+    if not user or user.role != "pending_doctor":
+        raise HTTPException(404, "Pending doctor not found")
+    user.role = "doctor"
     db.commit()
-    db.refresh(current_user)
-    return current_user
+    return user

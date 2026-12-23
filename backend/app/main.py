@@ -1,7 +1,7 @@
 from contextlib import asynccontextmanager
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
-from sqlalchemy import text
+from sqlalchemy import text, inspect
 from app.core.config import settings
 from app.core.security import hash_password
 from app.db.base import Base
@@ -33,57 +33,28 @@ def ensure_sqlite_user_columns():
                 connection.exec_driver_sql(f"ALTER TABLE users ADD COLUMN {name} {definition}")
 
 
-def ensure_admin_user_exists():
-    with engine.begin() as connection:
-        user_count = connection.execute(text("SELECT COUNT(*) FROM users")).scalar() or 0
-        admin_count = connection.execute(text("SELECT COUNT(*) FROM users WHERE role = 'admin'")).scalar() or 0
-        if user_count > 0 and admin_count == 0:
-            connection.execute(text(
-                "UPDATE users SET role = 'admin' "
-                "WHERE id = (SELECT id FROM users ORDER BY created_at ASC LIMIT 1)"
-            ))
+def migrate_accounts():
+    # Additive migration keeps existing account IDs, passwords and patient history.
+    with engine.begin() as conn:
+        names = {c["name"] for c in inspect(conn).get_columns("users")}
+        if "username" not in names:
+            conn.execute(text("ALTER TABLE users ADD COLUMN username VARCHAR(255)"))
+            conn.execute(text("CREATE UNIQUE INDEX uq_username ON users(username)"))
+        if "patient_id" not in names:
+            conn.execute(text("ALTER TABLE users ADD COLUMN patient_id VARCHAR(64) REFERENCES patients(id)"))
+            conn.execute(text("CREATE UNIQUE INDEX uq_user_patient ON users(patient_id)"))
 
-
-def ensure_bootstrap_users():
-    db = SessionLocal()
-    try:
-        admin = db.query(User).filter(User.email == settings.BOOTSTRAP_ADMIN_EMAIL).first()
-        if not admin:
-            admin = User(
-                email=settings.BOOTSTRAP_ADMIN_EMAIL,
-                display_name="System Admin",
-                password_hash=hash_password(settings.BOOTSTRAP_ADMIN_PASSWORD),
-                role="admin",
-                is_active=True,
-            )
-            db.add(admin)
-
-        user = db.query(User).filter(User.email == settings.BOOTSTRAP_USER_EMAIL).first()
-        if not user:
-            user = User(
-                email=settings.BOOTSTRAP_USER_EMAIL,
-                display_name=settings.BOOTSTRAP_USER_NAME,
-                password_hash=hash_password(settings.BOOTSTRAP_USER_PASSWORD),
-                role="user",
-                is_active=True,
-            )
-            db.add(user)
-
-        user = db.query(User).filter(User.email == settings.BOOTSTRAP_USER_EMAIL).first() or user
-        user.display_name = settings.BOOTSTRAP_USER_NAME
-        user.role = "user"
-        user.smtp_enabled = bool(settings.BOOTSTRAP_USER_SMTP_PASSWORD)
-        user.smtp_host = settings.SMTP_HOST or "smtp.gmail.com"
-        user.smtp_port = str(settings.SMTP_PORT or 587)
-        user.smtp_username = settings.SMTP_USERNAME or settings.BOOTSTRAP_USER_EMAIL
-        user.smtp_password = settings.BOOTSTRAP_USER_SMTP_PASSWORD
-        user.smtp_from_email = settings.SMTP_FROM_EMAIL or settings.BOOTSTRAP_USER_EMAIL
-        user.smtp_from_name = settings.SMTP_FROM_NAME
-        user.smtp_use_tls = settings.SMTP_USE_TLS
-
+    with SessionLocal() as db:
+        for user in db.query(User).filter(User.username.is_(None)).all():
+            user.username = user.email.lower()
+            if user.role != "admin":
+                user.role = "pending_doctor"
+        if settings.ENVIRONMENT != "test":
+            email = settings.BOOTSTRAP_ADMIN_EMAIL
+            if settings.BOOTSTRAP_ADMIN_PASSWORD and not db.query(User).filter_by(email=email).first():
+                db.add(User(email=email, username=email.lower(), role="admin",
+                            password_hash=hash_password(settings.BOOTSTRAP_ADMIN_PASSWORD)))
         db.commit()
-    finally:
-        db.close()
 
 
 # Auto-create tables on startup (or when run locally with SQLite)
@@ -92,9 +63,7 @@ async def lifespan(app: FastAPI):
     # Initialize database tables
     Base.metadata.create_all(bind=engine)
     ensure_sqlite_user_columns()
-    if settings.ENVIRONMENT != "test":
-        ensure_admin_user_exists()
-        ensure_bootstrap_users()
+    migrate_accounts()
     yield
 
 

@@ -1,3 +1,4 @@
+import ssl
 import logging
 import smtplib
 from email.message import EmailMessage
@@ -186,7 +187,7 @@ class NotificationService:
         try:
             with smtplib.SMTP(sender_cfg["host"], sender_cfg["port"], timeout=15) as server:
                 if sender_cfg.get("use_tls"):
-                    server.starttls()
+                    server.starttls(context=ssl.create_default_context())
                 if sender_cfg.get("username") and sender_cfg.get("password"):
                     server.login(sender_cfg["username"], sender_cfg["password"])
                 server.send_message(msg)
@@ -198,41 +199,15 @@ class NotificationService:
             return "failed", f"smtp-error:{type(exc).__name__}:{recipient_email}"
 
     @staticmethod
-    def send_test_notification(recipients_override: Optional[List[str]] = None) -> List[Dict[str, Any]]:
-        """Send a test clinical alert email to verify SMTP delivery."""
-        sender_cfg = NotificationService.get_smtp_sender_credentials()
-        recipients = [r["email"] for r in NotificationService.get_configured_receivers()]
-
-        subject = "🧪 [TEST] RT-HDSS Clinical SMTP Notification Verification"
-        plain_body = (
-            "Hello Clinician,\n\n"
-            "This is a verified test email from the RT-HDSS (Real-Time Healthcare Decision Support System) SMTP Notification Engine.\n\n"
-            "If you are receiving this message, the alert notification pipeline is active and verified for clinical escalation.\n\n"
-            f"Active Sender: {sender_cfg.get('from_email')}\n"
-            f"SMTP Server:   {sender_cfg.get('host')}:{sender_cfg.get('port')}\n"
-        )
-        html_body = f"""
-        <div style="font-family: -apple-system, sans-serif; max-width: 550px; margin: 0 auto; background: #0f172a; color: #f8fafc; border-radius: 12px; border: 1px solid #334155; padding: 20px;">
-            <h3 style="color: #38bdf8; margin-top: 0;">🧪 RT-HDSS SMTP Notification Verified</h3>
-            <p style="color: #cbd5e1; font-size: 14px;">This test confirms that clinical alert notifications are correctly delivered to your inbox.</p>
-            <div style="background: #1e293b; padding: 12px; border-radius: 8px; font-family: monospace; font-size: 12px; color: #e2e8f0;">
-                Sender: {sender_cfg.get('from_email')}<br/>
-                Server: {sender_cfg.get('host')}:{sender_cfg.get('port')}<br/>
-                TLS: {'Enabled' if sender_cfg.get('use_tls') else 'Disabled'}
-            </div>
-            <p style="color: #64748b; font-size: 11px; margin-top: 15px;">RT-HDSS Automated Health Alert System</p>
-        </div>
-        """
-
+    def send_test_notification(recipients: List[str]) -> List[Dict[str, Any]]:
+        sender = NotificationService.get_smtp_sender_credentials()
+        sender["is_enabled"] = settings.SMTP_ENABLED
         results = []
-        for r_email in recipients:
-            status, pid = NotificationService._dispatch_email(
-                sender_cfg=sender_cfg,
-                recipient_email=r_email,
-                subject=subject,
-                plain_body=plain_body,
-                html_body=html_body
+        for recipient in recipients:
+            status, _ = NotificationService._dispatch_email(
+                sender_cfg=sender, recipient_email=recipient,
+                subject="[TEST] RT-HDSS SMTP verification",
+                plain_body="This is a test email from RT-HDSS. No patient data is included."
             )
-            results.append({"recipient": r_email, "status": status, "provider_id": pid})
-
+            results.append({"recipient": recipient, "status": status})
         return results

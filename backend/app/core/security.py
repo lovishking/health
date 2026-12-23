@@ -48,7 +48,7 @@ def _b64url_decode(data: str) -> bytes:
 def create_access_token(user: User) -> str:
     payload = {
         "sub": user.id,
-        "email": user.email,
+        "username": user.username,
         "role": user.role,
         "exp": int((datetime.now(timezone.utc) + timedelta(minutes=settings.ACCESS_TOKEN_EXPIRE_MINUTES)).timestamp()),
     }
@@ -82,7 +82,7 @@ def get_current_user(
         raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Authentication required")
     payload = decode_access_token(credentials.credentials)
     user = db.query(User).filter(User.id == payload.get("sub"), User.is_active.is_(True)).first()
-    if not user:
+    if not user or user.role not in ("patient", "doctor", "admin"):
         raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="User not found or inactive")
     return user
 

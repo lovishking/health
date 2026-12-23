@@ -1,3 +1,6 @@
+from app.core.access import patient_scope, scoped_patient
+from app.core.security import get_current_user, require_admin
+from app.models.patient import Patient
 from typing import List
 from fastapi import APIRouter, Depends, HTTPException, status
 from sqlalchemy.orm import Session
@@ -11,13 +14,13 @@ router = APIRouter()
 
 
 @router.get("", response_model=List[PatientResponse])
-def get_patients(skip: int = 0, limit: int = 100, db: Session = Depends(get_db)):
+def get_patients(user=Depends(get_current_user), skip: int = 0, limit: int = 100, db: Session = Depends(get_db)):
     """List all registered patients with their latest status and alert counts."""
-    return PatientService.list_patients(db=db, skip=skip, limit=limit)
+    return PatientService.list_patients(db=db, skip=skip, limit=limit, scope=patient_scope(user))
 
 
 @router.post("/seed", status_code=status.HTTP_200_OK)
-def seed_demo_patients(db: Session = Depends(get_db)):
+def seed_demo_patients(admin=Depends(require_admin), db: Session = Depends(get_db)):
     """Endpoint to seed real clinical users and patients for demo and real-time monitoring."""
     from scripts.seed_demo import seed_database
     seed_database()
@@ -25,7 +28,7 @@ def seed_demo_patients(db: Session = Depends(get_db)):
 
 
 @router.post("", response_model=PatientResponse, status_code=status.HTTP_201_CREATED)
-def create_patient(patient_in: PatientCreate, db: Session = Depends(get_db)):
+def create_patient(patient_in: PatientCreate, admin=Depends(require_admin), db: Session = Depends(get_db)):
     """Create a new patient record."""
     existing = PatientService.get_by_id_or_display(db, patient_in.display_id)
     if existing:
@@ -47,28 +50,14 @@ def create_patient(patient_in: PatientCreate, db: Session = Depends(get_db)):
 
 
 @router.get("/{patient_id}", response_model=PatientResponse)
-def get_patient(patient_id: str, db: Session = Depends(get_db)):
+def get_patient(patient: Patient = Depends(scoped_patient), db: Session = Depends(get_db)):
     """Get single patient details by id or display_id."""
-    patient = PatientService.get_by_id_or_display(db, patient_id)
-    if not patient:
-        raise HTTPException(
-            status_code=status.HTTP_404_NOT_FOUND,
-            detail=f"Patient '{patient_id}' not found."
-        )
-    # Get latest info
-    summary = PatientService.list_patients(db, skip=0, limit=1000)
-    for p in summary:
-        if p.id == patient.id:
-            return p
-    return PatientResponse.from_orm(patient)
+    return PatientService.list_patients(db, scope=Patient.id == patient.id)[0]
 
 
 @router.get("/{patient_id}/risk", response_model=RiskPredictionResponse)
-def get_patient_latest_risk(patient_id: str, db: Session = Depends(get_db)):
+def get_patient_latest_risk(patient: Patient = Depends(scoped_patient), db: Session = Depends(get_db)):
     """Get latest risk prediction assessment for the given patient."""
-    patient = PatientService.get_by_id_or_display(db, patient_id)
-    if not patient:
-        raise HTTPException(status_code=404, detail="Patient not found")
 
     latest_pred = db.query(RiskPrediction).filter(
         RiskPrediction.patient_id == patient.id
@@ -83,11 +72,8 @@ def get_patient_latest_risk(patient_id: str, db: Session = Depends(get_db)):
 
 
 @router.get("/{patient_id}/predictions", response_model=List[RiskPredictionResponse])
-def get_patient_predictions(patient_id: str, limit: int = 50, db: Session = Depends(get_db)):
+def get_patient_predictions(patient: Patient = Depends(scoped_patient), limit: int = 50, db: Session = Depends(get_db)):
     """Get historical risk predictions for a patient."""
-    patient = PatientService.get_by_id_or_display(db, patient_id)
-    if not patient:
-        raise HTTPException(status_code=404, detail="Patient not found")
 
     return db.query(RiskPrediction).filter(
         RiskPrediction.patient_id == patient.id

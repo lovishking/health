@@ -1,23 +1,35 @@
-import {useProfiles} from './profiles';
+import {Session, useAccount} from './profiles';
+import {AuthPage} from './pages/AuthPage';
+import type {Account} from './api/client';
 import {Management} from './pages/Management';
 import {useLocation} from 'react-router-dom';
 import type {Patient} from './types';
-function PatientView({children}:{children:React.ReactNode}) {
-  const {active,assignments}=useProfiles();
-  const [rows,setRows]=useState<Patient[]|null>(null);
-  const [error,setError]=useState(false);
-  const loc=useLocation();
-  useEffect(()=>{let live=true;api.getPatients().then(r=>{if(live)setRows(r)}).catch(()=>{if(live)setError(true)});return()=>{live=false}},[active,assignments]);
-  if (active === 'super' && loc.pathname === '/monitor') {
-    if (!new URLSearchParams(loc.search).get('patient')) {
-      return <OverviewPage title="All-patient monitoring" />;
-    }
-    return <><Link className="primary-control" to="/monitor">All patients</Link>{children}</>;
-  }
-  if(active==='super') return <>{children}</>;
-  if(error || !rows?.length) return <p>{error?'Could not load patients.':rows?'No patients assigned to this doctor.':'Loading assigned patients...'}</p>;
-  if(!rows.some(p=>p.display_id===new URLSearchParams(loc.search).get('patient'))) return <Navigate replace to={loc.pathname+'?patient='+encodeURIComponent(rows[0].display_id)}/>;
-  return <>{children}</>;
+function PatientView({children}: {children: React.ReactNode}) {
+  const {role} = useAccount();
+  const [rows, setRows] = useState<Patient[] | null>(null);
+  const [error, setError] = useState(false);
+  const {pathname, search} = useLocation();
+  const id = new URLSearchParams(search).get('patient');
+  const overview = role !== 'patient' && pathname === '/monitor' && !id;
+  useEffect(() => {
+    if (overview) return;
+    let live = true;
+    const refresh = () => api.getPatients().then(data => {
+      if (live) {setRows(data); setError(false);}
+    }).catch(() => {if (live) setError(true);});
+    refresh();
+    const timer = window.setInterval(refresh, 15000);
+    return () => {live = false; clearInterval(timer);};
+  }, [overview]);
+  if (overview) return <OverviewPage title="Patient monitoring"/>;
+  if (error) return <p>Could not load patients.</p>;
+  if (!rows) return <p>Loading patients...</p>;
+  if (!rows.length) return <Link to="/management">No assigned patients. Manage requests</Link>;
+  const selected = id ? rows.find(p => p.id === id || p.display_id === id) : rows[0];
+  if (!selected) return <Link to="/monitor">Patient unavailable. Return to Monitoring</Link>;
+  if (selected.display_id !== id)
+    return <Navigate replace to={pathname+'?patient='+encodeURIComponent(selected.display_id)}/>;
+  return <React.Fragment key={id}>{children}</React.Fragment>;
 }
 import React, { useState, useEffect } from 'react';
 import { BrowserRouter, Routes, Route, Navigate, Link } from 'react-router-dom';
@@ -42,11 +54,20 @@ interface ToastAlert {
 }
 
 export const App: React.FC = () => {
-  const state=useProfiles();
-  return <Workspace key={state.active==='super'?state.active:JSON.stringify(state)}/>;
+  const [account, setAccount] = useState<Account | null>(null);
+  const [checking, setChecking] = useState(!!sessionStorage.getItem('auth_token'));
+  useEffect(() => {
+    localStorage.removeItem('auth_token');
+    localStorage.removeItem('clinical-profiles-v1');
+    if (checking) api.getMe().then(setAccount).catch(() => sessionStorage.removeItem('auth_token'))
+      .finally(() => setChecking(false));
+  }, [checking]);
+  if (checking) return <p className="p-8">Checking session...</p>;
+  if (!account) return <AuthPage onLogin={setAccount}/>;
+  return <Session.Provider value={account}><Workspace/></Session.Provider>;
 };
 const Workspace: React.FC = () => {
-  const {active}=useProfiles();
+  const {role}=useAccount();
   const [activeToast, setActiveToast] = useState<ToastAlert | null>(null);
   const [notificationsEnabled, setNotificationsEnabled] = useState(false);
 
@@ -122,12 +143,11 @@ const Workspace: React.FC = () => {
                   >
                     View Telemetry <ArrowRight className="w-3.5 h-3.5" />
                   </Link>
-                  <button
+                  {role !== 'patient' && <button
                     onClick={async () => {
                       if (activeToast.id) {
                         try {
-                          const activeClinician = localStorage.getItem('clinician_name') || 'Dr. Lovish';
-                          await api.acknowledgeAlert(activeToast.id, activeClinician);
+                          await api.acknowledgeAlert(activeToast.id);
                         } catch {}
                       }
                       setActiveToast(null);
@@ -135,7 +155,7 @@ const Workspace: React.FC = () => {
                     className="px-3 py-1 rounded-lg bg-slate-900 hover:bg-slate-800 text-white font-medium text-xs shadow-sm transition"
                   >
                     Acknowledge
-                  </button>
+                  </button>}
                 </div>
               </div>
               <button
@@ -169,8 +189,8 @@ const Workspace: React.FC = () => {
             <Route path="/monitor" element={<PatientView><PatientDetailPage /></PatientView>} />
             <Route path="/risk" element={<PatientView><RiskExplanationPage /></PatientView>} />
             <Route path="/alerts" element={<AlertsPage />} />
-            <Route path="/simulator" element={<PatientView><SimulatorPage/></PatientView>} />
-            <Route path="/management" element={active==="super"?<Management/>:<Navigate to="/overview" replace/>}/>
+            <Route path="/simulator" element={role==="admin"?<SimulatorPage/>:<Navigate to="/overview" replace/>} />
+            <Route path="/management" element={<Management/>}/>
             <Route path="*" element={<Navigate to="/" replace />} />
           </Routes>
         </main>

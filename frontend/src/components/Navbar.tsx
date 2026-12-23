@@ -1,10 +1,9 @@
-import {doctors,selectDoctor,useProfiles,currentDoctor} from '../profiles';
-import React, { useState, useEffect } from 'react';
+import {useAccount} from '../profiles';
+import {signOut} from '../api/client';
+import React, { useState } from 'react';
 import { NavLink } from 'react-router-dom';
-import { Home, Moon, Sun, ChevronDown } from 'lucide-react';
-import { Activity, ShieldAlert, Users, LineChart, PlayCircle, HelpCircle, UserCheck, X, BellRing, Phone, Mail, Stethoscope } from 'lucide-react';
-import { api } from '../api/client';
-import { sendBrowserNotification } from '../utils/audio';
+import { Home, Moon, Sun } from 'lucide-react';
+import { Activity, ShieldAlert, LineChart, UserCheck, Stethoscope } from 'lucide-react';
 
 interface NavbarProps {
   wsConnected: boolean;
@@ -18,9 +17,7 @@ export const Navbar: React.FC<NavbarProps> = ({ wsConnected }) => {
     setNight(!night);
     try { localStorage.setItem('rthdss-theme', theme); } catch {}
   }
-  const [showProfileModal, setShowProfileModal] = useState(false);
-  const {active}=useProfiles();
-  const doctor=currentDoctor();
+  const {username, role} = useAccount();
   return (
     <>
       <header className="workspace-header sticky top-0 z-50">
@@ -43,13 +40,13 @@ export const Navbar: React.FC<NavbarProps> = ({ wsConnected }) => {
             {/* Navigation Links */}
             <nav aria-label="Workspace" className="workspace-nav">
               {([
-                ['/', 'Home', Home], ['/overview', 'Overview', Users], ['/monitor', 'Monitoring', LineChart],
-                ['/risk', 'Risk', HelpCircle], ['/alerts', 'Alerts', ShieldAlert],
-                ['/simulator', 'Replay', PlayCircle],
+                ['/', 'Home', Home],
+                ['/monitor', 'Monitoring', LineChart],
+                ['/alerts', 'Alerts', ShieldAlert],
               ] as const).map(([to, label, Icon]) => (
                 <NavLink key={to} to={to} end><Icon size={16}/>{label}</NavLink>
               ))}
-            {active==='super' && <NavLink to="/management"><Stethoscope size={16}/>Doctor &amp; Patient Management</NavLink>}</nav>
+            <NavLink to="/management"><Stethoscope size={16}/>{role==="patient"?"My doctors":role==="admin"?"Management":"My patients"}</NavLink></nav>
 
             {/* Right Side: Active Clinician Profile & WS Pill */}
             <div className="flex items-center gap-2.5">
@@ -58,12 +55,12 @@ export const Navbar: React.FC<NavbarProps> = ({ wsConnected }) => {
               </button>
               {/* Login / Clinician Button */}
               <button
-                aria-haspopup="dialog" aria-expanded={showProfileModal} onClick={() => setShowProfileModal(true)}
+                onClick={signOut} title="Sign out"
                 className="flex items-center gap-2 px-3 py-1.5 rounded-xl bg-slate-100 hover:bg-slate-200/70 text-slate-700 hover:text-slate-900 text-xs font-medium border border-slate-200/80 transition"
               >
                 <UserCheck className="w-3.5 h-3.5 text-sky-600" />
                 <span className="truncate max-w-[140px]">
-                  {doctor.name}
+                  {username} &middot; Sign out
                 </span>
               </button>
 
@@ -84,21 +81,6 @@ export const Navbar: React.FC<NavbarProps> = ({ wsConnected }) => {
           </div>
         </div>
       </header>
-
-      {/* Modal: Clinician User Profile & Real-Time Notification Settings */}
-      {showProfileModal && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/40 backdrop-blur-xs p-4">
-          <div role="dialog" aria-label="Select profile" className="animate-bounce-once bg-white border border-slate-200 rounded-3xl max-w-md w-full p-6 shadow-2xl relative max-h-[90vh] overflow-y-auto">
-            <button
-              aria-label="Close profile selector" onClick={() => setShowProfileModal(false)}
-              className="absolute top-5 right-5 text-slate-400 hover:text-slate-700 transition"
-            >
-              <X className="w-5 h-5" />
-            </button>
-
-            <h2 className="text-xl font-semibold">Select profile</h2>
-            <div className="doctor-grid selector">{doctors.map(d=><button key={d.id} aria-pressed={active===d.id} onClick={()=>{setShowProfileModal(false);selectDoctor(d.id);}}><b>{d.avatar}</b><strong>{d.name}</strong><small>{d.id==='super'?'Supervisor':'Attending doctor'}</small></button>)}</div>
-          </div></div>)}
     </>
   );
 };

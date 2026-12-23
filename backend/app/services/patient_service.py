@@ -44,8 +44,8 @@ class PatientService:
         return patient
 
     @staticmethod
-    def list_patients(db: Session, skip: int = 0, limit: int = 100) -> List[PatientResponse]:
-        patients = db.query(Patient).offset(skip).limit(limit).all()
+    def list_patients(db: Session, skip: int = 0, limit: int = 100, scope=True) -> List[PatientResponse]:
+        patients = db.query(Patient).filter(scope).order_by(Patient.id).offset(skip).limit(limit).all()
         result = []
         for p in patients:
             # Latest reading timestamp

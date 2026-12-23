@@ -1,4 +1,10 @@
-import asyncio
+from app.core.access import scoped_patient
+from app.core.security import require_admin
+from app.models.patient import Patient
+import os
+import hmac
+from fastapi import Header
+from app.core.security import get_current_user, bearer_scheme
 from typing import List
 from fastapi import APIRouter, Depends, HTTPException, status
 from sqlalchemy.orm import Session
@@ -13,7 +19,15 @@ from app.realtime.connection_manager import ws_manager
 router = APIRouter()
 
 
-@router.post("/patients/{patient_id}/readings", response_model=VitalReadingResponse, status_code=status.HTTP_201_CREATED)
+def ingest_permission(patient_id: str, credentials=Depends(bearer_scheme),
+                      x_demo_token: str = Header(default=""), db: Session = Depends(get_db)):
+    token = os.getenv("DEMO_STREAM_TOKEN")
+    if patient_id == "DEMO-001" and token and hmac.compare_digest(token, x_demo_token):
+        return
+    require_admin(get_current_user(credentials, db))
+
+
+@router.post("/patients/{patient_id}/readings", response_model=VitalReadingResponse, status_code=status.HTTP_201_CREATED, dependencies=[Depends(ingest_permission)])
 async def ingest_patient_reading(
     patient_id: str,
     reading_in: VitalReadingCreate,
@@ -44,6 +58,7 @@ async def ingest_patient_reading(
         reading_dict = {
             "id": reading.id,
             "patient_id": patient.display_id,
+            "source": reading.source,
             "event_timestamp": reading.event_timestamp.isoformat(),
             "heart_rate": reading.heart_rate,
             "spo2": reading.spo2,
@@ -73,7 +88,7 @@ async def ingest_patient_reading(
     return reading
 
 
-@router.post("/readings/batch", status_code=status.HTTP_201_CREATED)
+@router.post("/readings/batch", status_code=status.HTTP_201_CREATED, dependencies=[Depends(require_admin)])
 async def ingest_batch_readings(
     batch: BatchReadingCreate,
     db: Session = Depends(get_db)
@@ -92,6 +107,7 @@ async def ingest_batch_readings(
             reading_dict = {
                 "id": reading.id,
                 "patient_id": patient.display_id,
+                "source": reading.source,
                 "event_timestamp": reading.event_timestamp.isoformat(),
                 "heart_rate": reading.heart_rate,
                 "spo2": reading.spo2,
@@ -124,14 +140,10 @@ async def ingest_batch_readings(
 
 @router.get("/patients/{patient_id}/readings", response_model=List[VitalReadingResponse])
 def get_readings_history(
-    patient_id: str,
+    patient: Patient = Depends(scoped_patient),
     limit: int = 100,
     skip: int = 0,
     db: Session = Depends(get_db)
 ):
     """Retrieve chronologically ordered vital readings for a patient."""
-    patient = PatientService.get_by_id_or_display(db, patient_id)
-    if not patient:
-        raise HTTPException(status_code=404, detail="Patient not found")
-
     return ReadingService.get_patient_readings(db, patient_id=patient.id, limit=limit, skip=skip)
