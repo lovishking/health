@@ -124,6 +124,53 @@ npm run dev
 
 ---
 
+## Offline model training
+
+The live dashboard still uses provisional rules. The offline pipelines train XGBoost on individual readings and a PyTorch LSTM on chronological windows, then evaluate them on held-out patients. Use a labeled CSV with these columns:
+
+```text
+patient_id,event_timestamp,heart_rate,spo2,systolic_bp,diastolic_bp,respiratory_rate,temperature,label
+```
+
+Use unique UTC timestamps within each patient and consistent `Stable`, `Warning`, or `Critical` labels. Blank vital values are allowed. Define the prediction horizon when preparing labels for the task. The trainer does not derive labels from the app's rules or from raw PhysioNet files. Both training partitions must contain all three classes, and each partition must have enough readings per patient for the selected sequence length.
+
+```bash
+python -m pip install -r ml/requirements.txt
+python -m ml.train_xgboost data/labeled_vitals.csv
+python -m ml.train_lstm data/labeled_vitals.csv --sequence-length 12
+python -m ml.hybrid data/labeled_vitals.csv --alpha 0.5
+```
+
+The trainers save model artifacts under `ml/models/` and report held-out metrics. Use the same CSV and split seed for both models. The hybrid compares both models at the same window endpoint and blends their probabilities, with alpha controlling the XGBoost weight. `OfflineHybrid.explain_static()` returns TreeSHAP contributions to the raw XGBoost class scores. The offline scores still require calibration and clinical validation before use in the live assessment service.
+
+### Download and train on a public cohort
+
+Run these commands in PowerShell from the project root. They use the existing Windows virtual environment. Create it with `py -3.11 -m venv .venv` if it is missing.
+
+```powershell
+.\.venv\Scripts\python.exe -m pip install -r ml/requirements.txt
+.\.venv\Scripts\python.exe -m ml.physionet2019 --patients 1000 --seed 42
+.\.venv\Scripts\python.exe -m ml.run_training --csv data/physionet-2019/labeled_vitals.csv --output data/ml-runs/physionet2019-v1 --trees 60 --epochs 5 --sequence-length 12
+```
+
+- **Download and extract features.** The downloader fetches a reproducible sample from the official PhysioNet Open Data bucket. It caches the original patient files in `data/physionet-2019/raw/`, maps HR, O2Sat, SBP, DBP, Resp, and Temp to the six app features, and leaves missing measurements blank. The CSV timestamps represent hourly offsets on a synthetic UTC clock. The manifest records what was selected and excluded. Use `--patients 0` for the full public cohort and a separate output CSV. [PhysioNet Challenge 2019 v1.0.0](https://physionet.org/content/challenge-2019/1.0.0/)
+- **Understand the labels.** For this research example, `Stable` means the published sepsis flag is zero, `Warning` covers the first six hours of the positive flag, and `Critical` starts six hours after that transition. Stays already positive on their first recorded hour are excluded because their transition time is unknown. These are derived sepsis timing classes for this experiment. The flag and ICU hour are excluded from the model features. [PhysioNet label definition](https://physionet.org/content/challenge-2019/1.0.0/#data-description)
+- **Train and review.** The runner splits by patient before fitting either model. XGBoost uses vital snapshots. The LSTM uses 12 consecutive observations with training-only normalization and missing-value indicators. The output directory holds the model files and `report.json`, which includes partition counts, confusion matrices, per-class precision, recall and ROC AUC, and macro F1. For this cohort, pay particular attention to Warning and Critical recall. XGBoost's standalone report uses all test readings, while LSTM and hybrid reports use test readings with enough history. Choose a fresh output folder for each run.
+
+For the class-weighted comparison, repeat the training command with `--balance-classes` and a new output folder. The weights are calculated from the training split. With the same seed and CSV, both runs use the same held-out patients.
+
+### Attach a labeled patient CSV
+
+Keep de-identified training files on disk under `data/`. The app's patient database is separate from these training inputs. Each row needs a timestamp, the six vital columns in the CSV format above, and a label defined for the same outcome and prediction horizon as the rest of the cohort. Blank vital cells are allowed. Use consistent units and sample timing. For 12-step hourly sepsis models, each window represents 12 hourly observations. One patient file alone cannot support an independent patient-level train, validation, and test split.
+
+Use the same pseudonymous ID for a patient across files. If a patient file already has a `patient_id` column, its values must match the ID given to `--attach`. If that column is absent, the runner adds it. Repeated patient IDs stay together in the split, and repeated timestamps for the same patient are rejected.
+
+```powershell
+.\.venv\Scripts\python.exe -m ml.run_training --csv data/my-cohort.csv --attach RESEARCH-P001 data/p001-labeled.csv --output data/ml-runs/my-cohort-v1
+```
+
+Repeat `--attach ID FILE` for additional patient files or `--csv FILE` for additional cohort files. The combined file is written locally as `cohort.csv` in the run directory. Only combine cohorts that use the same measurement schema and label definitions. Training produces offline research artifacts and does not activate them in Monitoring or Alerts.
+
 ## 4. Running the Replay & Simulation Engine
 
 For manual CLI ingestion, set the RT_HDSS_TOKEN environment variable to a valid administrator bearer token.
